@@ -6,6 +6,7 @@ import {
   calculateBowlingAverage,
   calculateEconomyRate,
 } from '../utils/cricketMath';
+import { isJsonResponse, localCreateMatch } from '../utils/localFallbackStore';
 
 interface LogMatchModalProps {
   isOpen: boolean;
@@ -66,36 +67,43 @@ export function LogMatchModal({
     e.preventDefault();
     setError('');
     setSubmitting(true);
+    const payload = {
+      matchDate,
+      opponent,
+      venue,
+      format,
+      result,
+      teamScore,
+      opponentScore,
+      playerEntry: {
+        playerId,
+        batted,
+        runs,
+        ballsFaced,
+        fours,
+        sixes,
+        notOut,
+        bowled,
+        overs,
+        maidens,
+        runsConceded,
+        wickets,
+        wides,
+        noBalls,
+      },
+    };
     try {
       const res = await fetch('/api/matches', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          matchDate,
-          opponent,
-          venue,
-          format,
-          result,
-          teamScore,
-          opponentScore,
-          playerEntry: {
-            playerId,
-            batted,
-            runs,
-            ballsFaced,
-            fours,
-            sixes,
-            notOut,
-            bowled,
-            overs,
-            maidens,
-            runsConceded,
-            wickets,
-            wides,
-            noBalls,
-          },
-        }),
+        body: JSON.stringify(payload),
       });
+      if (!(await isJsonResponse(res))) {
+        localCreateMatch(payload);
+        await onCreated();
+        onClose();
+        return;
+      }
       const data = (await res.json()) as { error?: string };
       if (!res.ok) {
         setError(data.error || 'Could not save match.');
@@ -104,7 +112,9 @@ export function LogMatchModal({
       await onCreated();
       onClose();
     } catch {
-      setError('Failed to connect to server.');
+      localCreateMatch(payload);
+      await onCreated();
+      onClose();
     } finally {
       setSubmitting(false);
     }

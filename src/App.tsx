@@ -36,6 +36,14 @@ import {
   calculateEconomyRate,
   runMLPerformancePredictor,
 } from './utils/cricketMath';
+import {
+  isJsonResponse,
+  loadLocalState,
+  localDeleteMatch,
+  localGenerateMLPrediction,
+  resetLocalState,
+  saveLocalState,
+} from './utils/localFallbackStore';
 import { ChartCanvas } from './components/ChartCanvas';
 import { AuthModal } from './components/AuthModal';
 import { LogMatchModal } from './components/LogMatchModal';
@@ -80,15 +88,23 @@ export default function App() {
   const fetchState = useCallback(async () => {
     try {
       const res = await fetch('/api/state');
-      if (!res.ok) throw new Error('Failed to load cricket database.');
+      if (!res.ok || !(await isJsonResponse(res))) {
+        throw new Error('Backend API unavailable');
+      }
       const payload = (await res.json()) as AppStatePayload;
+      saveLocalState(payload);
       setData(payload);
       setSelectedPlayerId((prev) => {
         if (payload.players.some((p) => p.id === prev)) return prev;
         return payload.players[0]?.id ?? 1;
       });
     } catch {
-      setActionNotice('Unable to connect to the cricket analytics server.');
+      const localPayload = loadLocalState();
+      setData(localPayload);
+      setSelectedPlayerId((prev) => {
+        if (localPayload.players.some((p) => p.id === prev)) return prev;
+        return localPayload.players[0]?.id ?? 1;
+      });
     } finally {
       setLoading(false);
     }
@@ -380,6 +396,17 @@ export default function App() {
       const res = await fetch(`/api/ai/predict/${selectedPlayer.id}`, {
         method: 'POST',
       });
+      if (!(await isJsonResponse(res))) {
+        const localPred = localGenerateMLPrediction(selectedPlayer.id);
+        if (localPred) {
+          await fetchState();
+          setActionNotice(
+            `Generated ML regression & tactical report for ${selectedPlayer.name}.`
+          );
+          setTimeout(() => setActionNotice(''), 3500);
+        }
+        return;
+      }
       const payload = (await res.json()) as {
         prediction?: AIPrediction;
         error?: string;
@@ -392,7 +419,14 @@ export default function App() {
       setActionNotice(`Updated AI prediction & coaching report for ${selectedPlayer.name}.`);
       setTimeout(() => setActionNotice(''), 3500);
     } catch {
-      setAiError('Network error communicating with AI analyzer endpoint.');
+      const localPred = localGenerateMLPrediction(selectedPlayer.id);
+      if (localPred) {
+        await fetchState();
+        setActionNotice(`Generated ML regression & tactical report for ${selectedPlayer.name}.`);
+        setTimeout(() => setActionNotice(''), 3500);
+      } else {
+        setAiError('Unable to run performance analysis.');
+      }
     } finally {
       setAiLoading(false);
     }
@@ -406,26 +440,34 @@ export default function App() {
     }
     try {
       const res = await fetch(`/api/matches/${matchId}`, { method: 'DELETE' });
-      if (res.ok) {
-        await fetchState();
-        setActionNotice('Match record removed.');
-        setTimeout(() => setActionNotice(''), 3000);
+      if (!res.ok || !(await isJsonResponse(res))) {
+        localDeleteMatch(matchId);
       }
+      await fetchState();
+      setActionNotice('Match record removed.');
+      setTimeout(() => setActionNotice(''), 3000);
     } catch {
-      setActionNotice('Failed to delete match.');
+      localDeleteMatch(matchId);
+      await fetchState();
+      setActionNotice('Match record removed.');
+      setTimeout(() => setActionNotice(''), 3000);
     }
   };
 
   const handleResetSampleData = async () => {
     try {
       const res = await fetch('/api/admin/reset-sample', { method: 'POST' });
-      if (res.ok) {
-        await fetchState();
-        setActionNotice('Sample cricket records restored.');
-        setTimeout(() => setActionNotice(''), 3000);
+      if (!res.ok || !(await isJsonResponse(res))) {
+        resetLocalState();
       }
+      await fetchState();
+      setActionNotice('Sample cricket records restored.');
+      setTimeout(() => setActionNotice(''), 3000);
     } catch {
-      setActionNotice('Failed to restore sample records.');
+      resetLocalState();
+      await fetchState();
+      setActionNotice('Sample cricket records restored.');
+      setTimeout(() => setActionNotice(''), 3000);
     }
   };
 
@@ -1543,6 +1585,27 @@ export default function App() {
 
               {/* TAB 6: BCA PROJECT KIT */}
               {activeTab === 'kit' && <ProjectKitView />}
+
+              {/* Defensive Fallback if no player is available */}
+              {activeTab !== 'kit' && activeTab !== 'matches' && (!selectedPlayer || !aggregated || !liveML) && (
+                <div className="rounded-xl border border-slate-800 bg-[#0F1A2E] p-8 text-center">
+                  <p className="text-base font-semibold text-white">
+                    No player records loaded yet
+                  </p>
+                  <p className="mt-1.5 text-xs text-slate-400">
+                    Restore the built-in 18-player cricket squad and sample match history to view
+                    dashboards, charts, and AI predictions.
+                  </p>
+                  <button
+                    type="button"
+                    onClick={handleResetSampleData}
+                    className="mt-4 inline-flex items-center gap-2 rounded-lg bg-emerald-600 px-4 py-2 text-xs font-semibold text-white hover:bg-emerald-500"
+                  >
+                    <RefreshCw className="h-3.5 w-3.5" />
+                    Load Sample Squad
+                  </button>
+                </div>
+              )}
             </>
           )}
         </main>

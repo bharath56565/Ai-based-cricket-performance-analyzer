@@ -1,6 +1,7 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { X, ShieldCheck, UserPlus, LogIn } from 'lucide-react';
 import type { Player, PlayerRole, User } from '../types/cricket';
+import { isJsonResponse, localLogin, localRegister } from '../utils/localFallbackStore';
 
 interface AuthModalProps {
   isOpen: boolean;
@@ -47,6 +48,16 @@ export function AuthModal({
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ username, password }),
       });
+      if (!(await isJsonResponse(res))) {
+        const local = localLogin(username, password);
+        if (!local.user) {
+          setError(local.error || 'Login failed.');
+          return;
+        }
+        onSuccess(local.user);
+        onClose();
+        return;
+      }
       const data = (await res.json()) as { user?: User; error?: string };
       if (!res.ok || !data.user) {
         setError(data.error || 'Login failed.');
@@ -55,7 +66,13 @@ export function AuthModal({
       onSuccess(data.user);
       onClose();
     } catch {
-      setError('Network error while signing in.');
+      const local = localLogin(username, password);
+      if (!local.user) {
+        setError(local.error || 'Login failed.');
+        return;
+      }
+      onSuccess(local.user);
+      onClose();
     } finally {
       setLoading(false);
     }
@@ -81,6 +98,26 @@ export function AuthModal({
           team,
         }),
       });
+      if (!(await isJsonResponse(res))) {
+        const local = localRegister({
+          username,
+          email,
+          password,
+          fullName,
+          jerseyNumber: Number(jerseyNumber) || 24,
+          playerRole,
+          battingStyle,
+          bowlingStyle,
+          team,
+        });
+        if (!local.user) {
+          setError(local.error || 'Registration failed.');
+          return;
+        }
+        onSuccess(local.user, local.player);
+        onClose();
+        return;
+      }
       const data = (await res.json()) as {
         user?: User;
         player?: Player;
@@ -93,7 +130,23 @@ export function AuthModal({
       onSuccess(data.user, data.player);
       onClose();
     } catch {
-      setError('Network error during registration.');
+      const local = localRegister({
+        username,
+        email,
+        password,
+        fullName,
+        jerseyNumber: Number(jerseyNumber) || 24,
+        playerRole,
+        battingStyle,
+        bowlingStyle,
+        team,
+      });
+      if (!local.user) {
+        setError(local.error || 'Registration failed.');
+        return;
+      }
+      onSuccess(local.user, local.player);
+      onClose();
     } finally {
       setLoading(false);
     }

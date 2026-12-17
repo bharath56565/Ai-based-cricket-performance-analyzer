@@ -6,6 +6,7 @@ import {
   calculateBowlingAverage,
   calculateEconomyRate,
 } from '../utils/cricketMath';
+import { isJsonResponse, localLogStats } from '../utils/localFallbackStore';
 
 interface LogStatsToMatchModalProps {
   isOpen: boolean;
@@ -69,28 +70,35 @@ export function LogStatsToMatchModal({
     }
     setError('');
     setSubmitting(true);
+    const payload = {
+      matchId,
+      playerId,
+      batted,
+      runs,
+      ballsFaced,
+      fours,
+      sixes,
+      notOut,
+      bowled,
+      overs,
+      maidens,
+      runsConceded,
+      wickets,
+      wides,
+      noBalls,
+    };
     try {
       const res = await fetch('/api/stats/log', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          matchId,
-          playerId,
-          batted,
-          runs,
-          ballsFaced,
-          fours,
-          sixes,
-          notOut,
-          bowled,
-          overs,
-          maidens,
-          runsConceded,
-          wickets,
-          wides,
-          noBalls,
-        }),
+        body: JSON.stringify(payload),
       });
+      if (!(await isJsonResponse(res))) {
+        localLogStats(payload);
+        await onSaved();
+        onClose();
+        return;
+      }
       const data = (await res.json()) as { error?: string };
       if (!res.ok) {
         setError(data.error || 'Could not record stats.');
@@ -99,7 +107,9 @@ export function LogStatsToMatchModal({
       await onSaved();
       onClose();
     } catch {
-      setError('Network error saving performance.');
+      localLogStats(payload);
+      await onSaved();
+      onClose();
     } finally {
       setSubmitting(false);
     }
